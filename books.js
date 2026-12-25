@@ -1,433 +1,369 @@
 "use strict";
 
-const DB_NAME = "book-space-local";
-const DB_VERSION = 1;
-const STORE = "books";
-
 const $ = id => document.getElementById(id);
-const status = $("status");
 const list = $("bookList");
 const dialog = $("bookDialog");
-
+const types = ["小說", "同人本", "漫畫"];
+const states = ["未閱讀", "閱讀中", "已讀完", "暫停閱讀", "棄讀"];
 let db;
 let books = [];
-let editingId = null;
 
-function say(message) {
-  status.textContent = message;
+function say(text) {
+  $("status").textContent = text;
+}
+
+function node(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function button(text, action) {
+  const el = node("button", text);
+  el.type = "button";
+  el.onclick = action;
+  return el;
 }
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(STORE)) {
-        const store = database.createObjectStore(STORE, {
-          keyPath: "id"
-        });
-        store.createIndex("updatedAt", "updatedAt");
-      }
+    const req = indexedDB.open("book-space-local", 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore("books", { keyPath: "id" })
+        .createIndex("updatedAt", "updatedAt");
     };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
   });
 }
 
-function allBooks() {
+function store(mode, action) {
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE, "readonly")
-      .objectStore(STORE).getAll();
-    request.onsuccess = () => resolve(request.result || []);
-    request.onerror = () => reject(request.error);
+    const tx = db.transaction("books", mode);
+    let result;
+    try {
+      result = action(tx.objectStore("books"));
+    } catch (error) {
+      tx.abort();
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => resolve(result?.result);
+    tx.onabort = () => reject(tx.error || new Error("操作未完成"));
   });
 }
 
-function saveBook(book) {
-  return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE, "readwrite")
-      .objectStore(STORE).put(book);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
+function webUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
 }
 
-function removeBook(id) {
-  return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE, "readwrite")
-      .objectStore(STORE).delete(id);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function make(tag, text, className) {
-  const element = document.createElement(tag);
-  if (text !== undefined) element.textContent = text;
-  if (className) element.className = className;
-  return element;
-}
-
-function visibleBooks() {
-  const query = $("search").value.trim().toLowerCase();
-  const type = $("filter").value;
-  const mode = $("view").value;
-
-  list.dataset.view = mode;
-
-  return books
-    .filter(book => !type || book.type === type)
-    .filter(book => {
-      if (!query) return true;
-      const text = [
-        book.title, book.author, book.fandom,
-        book.cp, book.tags, book.notes
-      ].join(" ").toLowerCase();
-      return text.includes(query);
-    })
-    .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+async function refresh(message) {
+  books = await store("readonly", table => table.getAll());
+  render();
+  if (message) say(message);
 }
 
 function render() {
-  const shown = visibleBooks();
+  const query = $("search").value.trim().toLowerCase();
+  const type = $("filter").value;
+  const view = $("view").value;
+  const shown = books.filter(book =>
+    (!type || book.type === type) &&
+    [book.title, book.author, book.fandom, book.cp, book.tags,
+      book.notes, book.category, book.readingStatus, book.progress]
+      .join(" ").toLowerCase().includes(query)
+  ).sort((a, b) => String(b.updatedAt || "")
+    .localeCompare(String(a.updatedAt || "")));
+
+  list.dataset.view = view;
   list.replaceChildren();
+  $("count").textContent = `顯示 ${shown.length} 筆，共收藏 ${books.length} 筆`;
+  if (!shown.length) list.append(node("p", "還沒有符合的收藏。"));
 
-  $("count").textContent =
-    `顯示 ${shown.length} 筆，共收藏 ${books.length} 筆`;
-
-  if (!shown.length) {
-    list.append(make("p", "還沒有符合的收藏。"));
-    return;
-  }
-
-  shown.forEach(book => {
-    const card = make("article", undefined, "book-card");
-
-    if (book.coverUrl) {
-      const image = document.createElement("img");
-      image.className = "book-cover";
-      image.src = book.coverUrl;
-      image.alt = book.title + " 封面";
-      image.loading = "lazy";
-      image.onerror = () => image.remove();
-      card.append(image);
+  for (const book of shown) {
+    const card = node("article", null, "book-card");
+    const cover = webUrl(book.coverUrl);
+    if (cover && view !== "text") {
+      const img = node("img", null, "book-cover");
+      img.alt = `${book.title} 封面`;
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => img.remove();
+      img.src = cover;
+      card.append(img);
     }
 
-    const info = make("div", undefined, "book-info");
+    const info = node("div", null, "book-info");
     info.append(
-      make("h3", book.title),
-      make("p", `${book.type} · ${book.author || "作者未填"}`),
-      make("p", [book.fandom, book.cp].filter(Boolean).join(" · "))
+      node("h3", book.title),
+      node("p", `${book.type} · ${book.author || "作者未填"}`)
     );
 
-    const price = book.price
-      ? `${book.currency || ""} ${book.price}`.trim()
-      : "未記錄價格";
+    for (const text of [
+      [book.fandom, book.cp].filter(Boolean).join(" · "),
+      [book.readingStatus, book.progress].filter(Boolean).join(" · "),
+      book.category && `分類：${book.category}`,
+      book.tags && `標籤：${book.tags}`,
+      book.purchaseDate && `購入日期：${book.purchaseDate}`
+    ]) {
+      if (text) info.append(node("p", text));
+    }
 
-    info.append(make("p", `${price} · ${book.purchaseDate || "日期未填"}`));
-
-    if (book.tags) info.append(make("p", "標籤：" + book.tags));
-    if (book.url) {
-      const link = document.createElement("a");
-      link.href = book.url;
+    const url = webUrl(book.url);
+    if (url) {
+      const link = node("a", "開啟作品網址");
+      link.href = url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = "開啟作品網址";
       info.append(link);
     }
 
-    const actions = make("div");
-    const edit = make("button", "編輯");
-    edit.type = "button";
-    edit.onclick = () => openEditor(book);
-
-    const remove = make("button", "刪除");
-    remove.type = "button";
-    remove.onclick = async () => {
+    const actions = node("div");
+    actions.append(button("編輯", () => openEditor(book)));
+    actions.append(button("刪除", async () => {
       if (!confirm(`確定刪除「${book.title}」？`)) return;
-      await removeBook(book.id);
-      await refresh();
-      say("收藏已刪除");
-    };
-
-    actions.append(edit, remove);
+      try {
+        await store("readwrite", table => table.delete(book.id));
+        await refresh("收藏已刪除。");
+      } catch (error) {
+        say("刪除失敗：" + error.message);
+      }
+    }));
     info.append(actions);
     card.append(info);
     list.append(card);
-  });
+  }
 }
 
-function field(labelText, id, value = "", type = "text") {
-  const wrap = make("div");
-  const label = make("label", labelText);
-  label.htmlFor = id;
-
-  const input = document.createElement("input");
-  input.id = id;
-  input.type = type;
-  input.value = value || "";
-
-  wrap.append(label, input);
-  return wrap;
+function openForm(title) {
+  const heading = node("h2", title);
+  heading.id = "dialogTitle";
+  const form = node("form");
+  const error = node("p");
+  error.setAttribute("role", "alert");
+  dialog.replaceChildren(heading, form);
+  return { form, error };
 }
 
-function openEditor(book = null) {
-  editingId = book?.id || null;
-  dialog.replaceChildren();
-
-  dialog.append(make("h2", book ? "編輯收藏" : "新增收藏"));
-
-  const form = document.createElement("form");
-  form.id = "bookForm";
-
-  const typeLabel = make("label", "作品類型");
-  typeLabel.htmlFor = "fType";
-  const type = document.createElement("select");
-  type.id = "fType";
-  ["小說", "同人本", "漫畫"].forEach(item => {
-    const option = new Option(item, item);
-    if ((book?.type || "小說") === item) option.selected = true;
-    type.add(option);
-  });
-  form.append(typeLabel, type);
-
-  form.append(
-    field("作品名稱（必填）", "fTitle", book?.title),
-    field("作者", "fAuthor", book?.author),
-    field("原作／圈子", "fFandom", book?.fandom),
-    field("CP 配對", "fCp", book?.cp),
-    field("標籤（用逗號分開）", "fTags", book?.tags),
-    field("作品網址", "fUrl", book?.url, "url"),
-    field("封面圖片網址（可選）", "fCover", book?.coverUrl, "url"),
-    field("購入日期", "fDate", book?.purchaseDate, "date"),
-    field("價格", "fPrice", book?.price, "number")
-  );
-
-  const currencyLabel = make("label", "貨幣");
-  currencyLabel.htmlFor = "fCurrency";
-  const currency = document.createElement("select");
-  currency.id = "fCurrency";
-  [
-    ["HKD", "港幣 HKD"],
-    ["CNY", "人民幣 CNY"],
-    ["TWD", "新台幣 TWD"],
-    ["JPY", "日圓 JPY"],
-    ["KRW", "韓圜 KRW"],
-    ["USD", "美元 USD"],
-    ["OTHER", "其他"]
-  ].forEach(([value, label]) => currency.add(new Option(label, value)));
-
-  if (book?.currency) currency.value = book.currency;
-  form.append(currencyLabel, currency);
-
-  const notesLabel = make("label", "備註");
-  notesLabel.htmlFor = "fNotes";
-  const notes = document.createElement("textarea");
-  notes.id = "fNotes";
-  notes.value = book?.notes || "";
-  notes.rows = 4;
-  form.append(notesLabel, notes);
-
-  const buttons = make("div");
-  const save = make("button", "儲存");
+function controls(form, error) {
+  const save = node("button", "儲存");
   save.type = "submit";
-  save.id = "saveBook";
+  form.append(save, button("取消", () => dialog.close()), error);
+  return save;
+}
 
-  const cancel = make("button", "取消");
-  cancel.type = "button";
-  cancel.onclick = () => dialog.close();
+function openEditor(book) {
+  const { form, error } = openForm(book ? "編輯收藏" : "新增收藏");
+  const fields = {};
 
-  buttons.append(save, cancel);
-  form.append(buttons);
+  function add(key, label, kind = "text", options = []) {
+    const caption = node("label", label);
+    const input = node(kind === "select" || kind === "textarea" ? kind : "input");
+    if (kind === "select") options.forEach(value =>
+      input.add(new Option(value || "尚未設定", value)));
+    else if (kind === "textarea") input.rows = 4;
+    else input.type = kind;
+    input.value = book?.[key] ?? (key === "type" ? types[0] : "");
+    fields[key] = input;
+    caption.append(input);
+    form.append(caption);
+  }
 
+  add("type", "作品類型", "select", types);
+  add("title", "作品名稱（必填）");
+  fields.title.required = true;
+  add("author", "作者");
+  add("fandom", "原作／圈子");
+  add("cp", "CP 配對");
+  add("category", "自訂分類");
+  add("tags", "標籤（用逗號分開）");
+  add("readingStatus", "閱讀狀態", "select", ["", ...states]);
+  add("progress", "閱讀進度（例如：第 3 卷）");
+  add("purchaseDate", "購入日期", "date");
+  add("url", "作品網址", "url");
+  add("coverUrl", "封面圖片網址", "url");
+  add("notes", "備註", "textarea");
+
+  const save = controls(form, error);
   form.onsubmit = async event => {
     event.preventDefault();
-
-    const titleValue = $("fTitle").value.trim();
-    if (!titleValue) {
-      $("fTitle").focus();
-      say("請先填寫作品名稱。");
+    const values = Object.fromEntries(Object.entries(fields)
+      .map(([key, input]) => [key, input.value.trim()]));
+    if (!values.title) {
+      error.textContent = "請填寫作品名稱。";
+      fields.title.focus();
       return;
     }
-
-    const urlValue = $("fUrl").value.trim();
-    const coverValue = $("fCover").value.trim();
-
-    for (const value of [urlValue, coverValue]) {
-      if (value && !/^https?:\/\//i.test(value)) {
-        say("網址請以 http:// 或 https:// 開頭。");
-        return;
-      }
+    if ([values.url, values.coverUrl].some(value => value && !webUrl(value))) {
+      error.textContent = "作品及封面網址須以 https:// 或 http:// 開頭。";
+      return;
     }
-
-    const old = books.find(item => item.id === editingId);
-    const record = {
-      id: editingId || crypto.randomUUID(),
-      type: $("fType").value,
-      title: titleValue,
-      author: $("fAuthor").value.trim(),
-      fandom: $("fFandom").value.trim(),
-      cp: $("fCp").value.trim(),
-      tags: $("fTags").value.trim(),
-      url: urlValue,
-      coverUrl: coverValue,
-      purchaseDate: $("fDate").value,
-      price: $("fPrice").value,
-      currency: $("fCurrency").value,
-      notes: $("fNotes").value.trim(),
-      createdAt: old?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-    await saveBook(record);
-    dialog.close();
-    await refresh();
-    say("收藏已儲存。");
+    save.disabled = true;
+    try {
+      const now = new Date().toISOString();
+      const record = {
+        ...book, ...values,
+        id: book?.id || crypto.randomUUID(),
+        createdAt: book?.createdAt || now,
+        updatedAt: now
+      };
+      await store("readwrite", table => table.put(record));
+      dialog.close();
+      await refresh("收藏已儲存。");
+    } catch (err) {
+      error.textContent = "儲存失敗：" + err.message;
+      say(error.textContent);
+    } finally {
+      save.disabled = false;
+    }
   };
-
-  dialog.append(form);
   dialog.showModal();
 }
 
-async function refresh() {
-  books = await allBooks();
-  render();
-}
-
 $("addBook").onclick = () => openEditor();
-
 $("search").oninput = render;
 $("filter").onchange = render;
 $("view").onchange = render;
 
-$("exportBackup").onclick = () => {
-  const data = {
-    app: "book-space",
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    books
+$("batchAdd").onclick = () => {
+  const { form, error } = openForm("批量新增");
+  const input = node("textarea");
+  input.rows = 8;
+  input.setAttribute("aria-label", "每行輸入一筆作品");
+  input.placeholder = "漫畫｜作品名稱｜作者";
+  form.append(node("p", "每行一筆：作品類型｜作品名稱｜作者（可留空）"), input);
+  const save = controls(form, error);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const rows = input.value.split(/\r?\n/).filter(line => line.trim());
+    const now = new Date().toISOString();
+    const records = [];
+    for (let i = 0; i < rows.length; i++) {
+      const [type, title, author = ""] = rows[i].split("｜").map(s => s.trim());
+      if (!types.includes(type) || !title) {
+        error.textContent = `第 ${i + 1} 筆格式有誤，尚未新增任何作品。`;
+        return;
+      }
+      records.push({
+        id: crypto.randomUUID(), type, title, author,
+        createdAt: now, updatedAt: now
+      });
+    }
+    if (!records.length) {
+      error.textContent = "請至少輸入一筆作品。";
+      return;
+    }
+    save.disabled = true;
+    try {
+      await store("readwrite", table => {
+        records.forEach(record => table.put(record));
+      });
+      dialog.close();
+      await refresh(`批量新增完成：${records.length} 筆。`);
+    } catch (err) {
+      error.textContent = "新增失敗：" + err.message;
+      say(error.textContent);
+    } finally {
+      save.disabled = false;
+    }
   };
+  dialog.showModal();
+};
 
-  const blob = new Blob(
-    [JSON.stringify(data, null, 2)],
-    { type: "application/json" }
-  );
+function withoutPrice(book) {
+  const { price, currency, ...rest } = book;
+  return rest;
+}
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `book-space-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  say("備份已下載到此裝置。");
+$("exportBackup").onclick = async () => {
+  try {
+    const records = await store("readonly", table => table.getAll());
+    const data = {
+      app: "book-space", version: 1,
+      exportedAt: new Date().toISOString(),
+      books: records.map(withoutPrice)
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json"
+    }));
+    const link = node("a");
+    link.href = url;
+    link.download = `book-space-backup-${data.exportedAt.slice(0, 10)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say("已開始下載備份，請到「下載」資料夾確認。");
+  } catch (error) {
+    say("備份失敗：" + error.message);
+  }
 };
 
 $("importBackup").onclick = () => $("backupFile").click();
-
 $("backupFile").onchange = async event => {
-  const file = event.target.files?.[0];
+  const input = event.target;
+  const file = input.files[0];
   if (!file) return;
-
   try {
-    const parsed = JSON.parse(await file.text());
-    if (!Array.isArray(parsed.books)) {
-      throw new Error("備份格式不正確");
+    const data = JSON.parse(await file.text());
+    if (data?.app !== "book-space" || data.version !== 1 ||
+        !Array.isArray(data.books) || data.books.some(book =>
+          !book || typeof book.id !== "string" || !book.id ||
+          typeof book.title !== "string" || !book.title.trim() ||
+          !types.includes(book.type))) {
+      throw new Error("請選擇書境匯出的 JSON 備份。");
     }
-
-    if (!confirm(`準備匯入 ${parsed.books.length} 筆。相同 ID 的紀錄會更新，其他資料保留。繼續嗎？`)) {
-      event.target.value = "";
-      return;
-    }
-
-    for (const book of parsed.books) {
-      if (!book || typeof book.title !== "string" || !book.id) continue;
-      await saveBook(book);
-    }
-
-    await refresh();
-    say("備份匯入完成。");
+    if (!confirm(`匯入 ${data.books.length} 筆？相同 ID 的紀錄會更新，其他收藏會保留。`)) return;
+    await store("readwrite", table => {
+      data.books.forEach(book => table.put(withoutPrice(book)));
+    });
+    await refresh("備份匯入完成。");
   } catch (error) {
     say("匯入失敗：" + error.message);
   } finally {
-    event.target.value = "";
+    input.value = "";
   }
-};
-
-$("batchAdd").onclick = () => {
-  const text = prompt(
-    "每行輸入一筆：作品類型｜作品名稱｜作者\n例如：漫畫｜作品A｜作者A"
-  );
-  if (text === null) return;
-
-  (async () => {
-    let added = 0;
-    for (const line of text.split(/\r?\n/)) {
-      const parts = line.split("｜").map(value => value.trim());
-      if (parts.length < 2 || !parts[1]) continue;
-
-      const type = ["小說", "同人本", "漫畫"].includes(parts[0])
-        ? parts[0]
-        : "小說";
-
-      await saveBook({
-        id: crypto.randomUUID(),
-        type,
-        title: parts[1],
-        author: parts[2] || "",
-        fandom: "",
-        cp: "",
-        tags: "",
-        url: "",
-        coverUrl: "",
-        purchaseDate: "",
-        price: "",
-        currency: "HKD",
-        notes: "",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-      added++;
-    }
-
-    await refresh();
-    say(`批量新增完成：${added} 筆。`);
-  })();
 };
 
 $("settings").onclick = () => {
-  const color = prompt("輸入主題色 HEX，例如 #007aff：", "#007aff");
-  if (!color || !/^#[0-9a-f]{6}$/i.test(color)) {
-    if (color !== null) say("顏色格式應為 # 加 6 位英數字。");
+  const color = prompt("輸入主題色，例如 #007aff：", "#007aff");
+  if (color === null) return;
+  if (!/^#[0-9a-f]{6}$/i.test(color)) {
+    say("請輸入 # 加 6 位十六進位字元，例如 #007aff。");
     return;
   }
-
   document.documentElement.style.setProperty("--accent", color);
-  localStorage.setItem("book-space-accent", color);
-  say("主題色已套用到這部裝置。");
+  try {
+    localStorage.setItem("book-space-accent", color);
+    say("主題色已儲存。");
+  } catch {
+    say("主題色已套用，但瀏覽器未能保存設定。");
+  }
 };
 
-(async function start() {
+async function start() {
   try {
-    if (!("indexedDB" in window)) {
-      throw new Error("此瀏覽器不支援本機資料庫");
-    }
-
     db = await openDatabase();
     await refresh();
-
     for (const id of ["addBook", "batchAdd", "settings", "exportBackup", "importBackup"]) {
       $(id).disabled = false;
     }
-
-    const savedColor = localStorage.getItem("book-space-accent");
-    if (savedColor && /^#[0-9a-f]{6}$/i.test(savedColor)) {
-      document.documentElement.style.setProperty("--accent", savedColor);
+    try {
+      const color = localStorage.getItem("book-space-accent");
+      if (/^#[0-9a-f]{6}$/i.test(color || "")) {
+        document.documentElement.style.setProperty("--accent", color);
+      }
+    } catch {
+      // 外觀偏好讀不到時，不影響收藏功能。
     }
-
-    say("書境已就緒。資料只存在這部裝置的瀏覽器，請定期匯出備份。");
+    say("書境已就緒。收藏存在這部裝置的瀏覽器，請定期匯出備份。");
   } catch (error) {
-    say("無法啟動本機資料庫：" + error.message);
+    say("無法開啟本機資料庫：" + error.message);
   }
-})();
+}
+
+start();
