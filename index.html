@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>書境｜Book Space</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./books.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>📚 書境</h1>
+      <p>我的小說、同人本與漫畫收藏</p>
+      <p id="status" role="status">目前是首頁預覽，尚未啟用儲存。</p>
+    </header>
+
+    <section aria-labelledby="library-title">
+      <h2 id="library-title">我的收藏</h2>
+
+      <label for="search">搜尋收藏</label>
+      <input id="search" type="search" placeholder="書名、作者、CP 或標籤">
+
+      <label for="filter">作品類型</label>
+      <select id="filter">
+        <option value="">全部</option>
+        <option>小說</option>
+        <option>同人本</option>
+        <option>漫畫</option>
+      </select>
+
+      <label for="view">顯示方式</label>
+      <select id="view">
+        <option value="covers">封面書櫃</option>
+        <option value="details">詳細列表</option>
+        <option value="text">簡潔文字</option>
+      </select>
+
+      <p id="count">目前沒有收藏。</p>
+      <div id="bookList"></div>
+    </section>
+
+    <section aria-labelledby="tools-title">
+      <h2 id="tools-title">收藏工具</h2>
+      <button id="addBook" type="button" disabled>＋ 新增作品</button>
+      <button id="batchAdd" type="button" disabled>批量新增</button>
+      <button id="settings" type="button" disabled>外觀設定</button>
+      <button id="exportBackup" type="button" disabled>匯出備份</button>
+      <button id="importBackup" type="button" disabled>匯入備份</button>
+      <input id="backupFile" type="file" accept=".json,application/json" hidden>
+      <p>正式版會把資料存在這部裝置的瀏覽器。換裝置前，請先匯出備份。</p>
+    </section>
+  </main>
+
+  <dialog id="bookDialog" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>
