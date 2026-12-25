@@ -87,3 +87,50 @@ dialog::backdrop { background: #0007; }
   main { padding: 36px 28px 56px; }
   main > section { padding: 24px; }
 }
+
+/* 書境：三種收藏顯示模式 */
+.book-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.book-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  background: var(--bg);
+}
+
+.book-info {
+  min-width: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.book-info h3 { margin: 0 0 6px; font-size: 16px; }
+.book-info p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+.book-info p:empty { display: none; }
+.book-info > div:last-child { margin-top: 8px; }
+.book-info a { color: var(--accent); }
+
+#bookList[data-view="details"] .book-card {
+  display: flex;
+  align-items: flex-start;
+}
+
+#bookList[data-view="details"] .book-cover {
+  width: 76px;
+  flex: 0 0 76px;
+  margin: 12px 0 12px 12px;
+  border-radius: 8px;
+}
+
+#bookList[data-view="text"] .book-cover,
+#bookList[data-view="text"] .book-info p:not(:first-of-type),
+#bookList[data-view="text"] .book-info > a {
+  display: none;
+}
